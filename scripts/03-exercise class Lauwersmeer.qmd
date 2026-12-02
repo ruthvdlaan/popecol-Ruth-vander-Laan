@@ -179,6 +179,7 @@ var_residual <- sigma(m5)^2
 R_m5 <- var_individual / (var_individual + var_residual)
 R_m5
 ```
+
 # adding a random effect
 ```{r}
 m6 <- glmmTMB::glmmTMB(
@@ -234,6 +235,8 @@ m7 <- glmmTMB::glmmTMB(
 
 summary(m7)
 confint(m7)
+
+# the confidence intervals are overlapping, so the within and between individual effects are not significantly different from each other. So we can conclude that the effect of density on clutch size is similar within and between individuals. If eggs goes up by one, density goes down by -0.89.
 ```
 
 
