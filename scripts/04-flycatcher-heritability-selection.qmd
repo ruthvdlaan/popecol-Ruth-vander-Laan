@@ -32,7 +32,7 @@ data<-read_gsdb("https://docs.google.com/spreadsheets/d/13Ol1Q9yaT4JMfscpIljjFuE
 
 
 str(data)
-data$fact_biometry
+data$fact_pfadult_id_year
 ```
 
 
@@ -43,27 +43,92 @@ Connect data from the pedigree with that of the adult trait data, in the followi
 ## make a data frame of average arrival date per individual over all years that this individual was breeding
 ## include sex of the individual in that dataframe. Call it id_arrival
 
+# my traits etc: sex = female, trait = mass, fact_pfadult_id_year, heritability = Mother-Daughter - as adults
+library(dplyr)
+
+df <- subset(data$fact_pfadult_id_year, sex == 1 & !is.na(mass)) # select for females only
+df$individual_id <- factor(df$individual_id) # convert individual_id to character
+
+m6 <- glmmTMB::glmmTMB(
+  mass  ~ (1|individual_id), data=df), # individual_id is fitted as a random effect to account for repeated measurements within females, now we also add study areas
+m6
+summary(m6)
+confint(m6)
+
+library(glmmTMB)
+ # Extract variance components
+var_components <- as.data.frame(glmmTMB::VarCorr(m6)$cond)
+print(var_components)
+names(var_components)
+
+# Random effect variance
+var_individual <- as.numeric(glmmTMB::VarCorr(m6)$cond$individual_id[1, 1])
+
+# Residual variance
+var_residual <- sigma(m6)^2
+
+var_residual
+# Calculate repeatability
+R_m6 <- var_individual / (var_individual + var_residual)
+R_m6
+
+## now with year as random effect:
+my <- glmmTMB::glmmTMB(
+  mass  ~ (1|individual_id) + (1|year), data=df) # individual_id is fitted as a random effect to account for repeated measurements within females, now we also add study areas
+my
+summary(my)
+confint(my)
+
+# the confidence intervals are overlapping, so the within and between individual effects are not significantly different from each other. So we can conclude that the effect of density on clutch size is similar within and between individuals. If eggs goes up by one, density goes down by ??.
+
+library(glmmTMB)
+ # Extract variance components
+var_components <- as.data.frame(glmmTMB::VarCorr(my)$cond)
+print(var_components)
+names(var_components)
+
+# Random effect variance
+var_individual <- as.numeric(glmmTMB::VarCorr(my)$cond$individual_id[1, 1])
+var_year <- as.numeric(glmmTMB::VarCorr(my)$cond$year[1, 1])
+# Residual variance
+var_residual <- sigma(my)^2
+
+var_residual
+# Calculate repeatability
+R_my <- var_individual / (var_individual + var_year +var_residual)
+R_my
+
+```
+
+# heritability
+```{r}
+parent <- data$fact_pf_pedigree |>
+  dplyr::mutate(across(c(child_id, mum_id), as.character)) |>
+  #offsprings own mass (only offspring that were recorded as adults)
+  dplyr::left_join(
+    df |> select (child_id = individual_id, sex, mass_child = mass),
+    by = "child_id"
+  ) |>
+  #mother's mass (only mothers that were recorded as adults)
+  dplyr::left_join(
+    df |> select (mum_id = individual_id, mass_mother = mass),
+    by = "mum_id"
+  ) |>
+  # keep only offspirng with moms and own mass known
+  dplyr::filter(!is.na(mass_child) & !is.na(mass_mother)) |>
+  dplyr::select(child_id, mum_id, mass_child, mass_mother)
+
+m_p <- lm(mass_child ~ mass_mother, data = parent)
+summary(m_p)
+confint(m_p)
+
+h2 <- coef(m_p)["mass_mother"] *2
+h2_2 <- coef(m_p)["mass_child"] # double the slope for single parent heritability
+h2; h2_2
 
 
-## Make a dataframe in which you connect the average arrival date of
-## fathers and all their male offspring, by connecting this to the pedigree
-## use id_arrival as data file for arrival dates of individuals (both father and son)
-## that the dataframe data$fact_pf_pedigree as starting point
-## since in the pedrigree there are several individual_id's (child, father, mother), you should join with "left_join(id_arrival, join_by(child_id==individual_id))"
 
-
- 
-## The heritability can be calculated as the slope of the regression
-# of child phenotype to parent phenotype.
-# In case we use a single parent, the have to double the slope to come
-# to a value of heritability 
-
-
-
-
-
-
-````
+```
 
 One potential problem with this heritability is that it is artificially high, because parents and offspring share more the same environment, than unrelated individuals
 This is e.g. the case because arrival date has been changing over the years, and hence fathers that bred in the early days, also had offspring from these early years
@@ -85,17 +150,25 @@ To arrive at the selection differential for the whole period, you average all th
 
 ## make the dataframe: seldif with the right variables. These are annual values. Select also for the right sex.
 ## Note that not all years have a fitness estimate (2025 and 2026 not yet)
+str(data$fact_pfadult_id_year)
 
-
-
-## Calculate and add the weighted mean and selection differential to the dataframe seldif
-
-
+seldif <- data$fact_pfadult_id_year |>
+  dplyr::filter(sex == 1 & !is.na(mass) & !is.na(recruits)) |>
+  dplyr::group_by(year) |>
+  dplyr::summarize(
+    mean_trait = mean(mass, na.rm = TRUE),
+    sd_trait = sd(mass, na.rm = TRUE),
+    sum_trait_fitness = sum(mass * recruits, na.rm = TRUE),
+    sum_fitness = sum(recruits, na.rm = TRUE)
+  ) |> ## Calculate and add the weighted mean and selection differential to the dataframe seldif
+  dplyr::mutate(
+    weighted_mean_trait = sum_trait_fitness / sum_fitness,
+    seldifferential = (weighted_mean_trait - mean_trait) / sd_trait
+  )
 
 ## Calculate the overall selection differential over all years by averaging the annual means
 
 mean(seldif$seldifferential, na.rm=TRUE)
 
 
-
-````
+```
