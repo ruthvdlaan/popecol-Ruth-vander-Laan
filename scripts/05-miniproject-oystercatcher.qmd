@@ -1,0 +1,205 @@
+# read data from Google sheets database
+First read the setup file for functions as reading your google sheet database. 
+```{r}
+# include the setup file
+source(here::here("scripts","01-setup.R"))
+```
+
+# authenticate & read the Google sheets database
+
+```{r}
+gsheets_auth()
+
+
+data<-read_gsdb("https://docs.google.com/spreadsheets/d/1pRZCGYGR4nJBNFDYYusEYncA1U-rMK64QtYu8bkMEfg/")
+
+# This is needed for comments
+
+str(data)
+data$fact_waddensea_food
+```
+
+# test correlation of food availability to see whether we can use them at the same time in the model
+
+```{r}
+# Remove rows with NA in either column
+data <- data$fact_waddensea_food |>
+    filter(year >= 2002, year <= 2021)
+
+# Run regression on cleaned data
+m1 <- lm(cockles_kg ~ muss_per_ha, data = data)
+summary(m1)
+# not significant
+
+m2 <- lm(cockles_kg ~ lugworms, data = data)
+summary(m2)
+# not significant
+
+m3 <- lm(lugworms ~ muss_per_ha, data = data)
+summary(m3)
+# not significant
+```
+
+# make the different models
+
+```{r}
+data$fact_waddensea_food
+data$fact_reproduction
+data$dim_individuals
+
+library(dplyr)
+
+# Extract dataframes from the data list
+dim_individuals <- data$dim_individuals
+fact_reproduction <- data$fact_reproduction
+fact_waddensea_food <- data$fact_waddensea_food
+
+# Create a new dataframe
+df <- dim_individuals %>%
+  filter(sex == 1) %>%  # Filter for sex = 1
+  left_join(fact_reproduction, by = "individual_id") %>%  # Join with fact_reproduction
+  select(
+    year = fact_reproduction$year,  # Include year from fact_reproduction
+    individual_id = individual_id,  # Include individual_id
+    number_fledged = number_fledged  # Include number_fledged
+  ) %>%
+  # Add columns from fact_waddensea_food without joining
+  mutate(
+    cockles_kg = fact_waddensea_food$cockles_kg[match(individual_id, fact_waddensea_food$individual_id)],
+    lugworms = fact_waddensea_food$lugworms[match(individual_id, fact_waddensea_food$individual_id)],
+    muss_per_ha = fact_waddensea_food$muss_per_ha[match(individual_id, fact_waddensea_food$individual_id)]
+  )
+
+library(dplyr)
+
+# Extract dataframes from the data list
+dim_individuals <- data$dim_individuals
+fact_reproduction <- data$fact_reproduction
+fact_waddensea_food <- data$fact_waddensea_food
+
+# Create a new dataframe
+df1 <- dim_individuals %>%
+  filter(sex == 1) %>%  # Filter for sex = 1
+  left_join(fact_reproduction, by = "individual_id") %>%  # Join with fact_reproduction
+  left_join(fact_waddensea_food, by = "year") %>%  # Join with fact_waddensea_food using year
+  filter(year >= 2002, year <= 2021) %>%  # Filter for years between 2002 and 2021
+  select(
+    year,  # Include year from fact_reproduction
+    individual_id,  # Include individual_id
+    number_fledged,  # Include number_fledged
+    cockles_kg,  # Include cockles_kg from fact_waddensea_food
+    lugworms,  # Include lugworms from fact_waddensea_food
+    muss_per_ha  # Include muss_per_ha from fact_waddensea_food
+  )
+
+str(df1)
+
+# make a model with number of fledged as a response veriable and individual as random effect
+m5 <- glmmTMB::glmmTMB(number_fledged ~ (1|individual_id), data = df1)
+summary(m5)
+confint(m5)
+
+# now a model with year as a random effect as well
+m6 <- glmmTMB::glmmTMB(number_fledged ~ (1|individual_id) + (1|year), data = df1)
+summary(m6)
+confint(m6)
+    # confidence intervals overlap so the two effects are not significantly different from each other. 
+
+m7 <- glmmTMB::glmmTMB(number_fledged ~ cockles_kg + (1|individual_id) + (1|year), data = df1)
+summary(m7) # cockles_kg is not significant
+confint(m7)
+    # cockles_kg confidence interval does not overlap with the random effects, so it is significantly different from the random effects. So we can conclude that the effect of cockles on number of fledged is significant. 
+
+m8 <- glmmTMB::glmmTMB(number_fledged ~ lugworms + (1|individual_id) + (1|year), data = df1)
+summary(m8) # lugworms is significant
+confint(m8)
+    # lugworms confidence interval does not overlap with the random effects, so it is significantly different from the random effects. 
+
+m9 <- glmmTMB::glmmTMB(number_fledged ~ muss_per_ha + (1|individual_id) + (1|year), data = df1)
+summary(m9) # muss_per_ha is significant
+confint(m9)
+    # muss_per_ha confidence interval does not overlap with the random effects, so it is significantly different from the random effects.
+
+m10 <- glmmTMB::glmmTMB(number_fledged ~ cockles_kg + lugworms + muss_per_ha + (1|individual_id) + (1|year), data = df1)
+summary(m10) # no fixed effect is significant
+confint(m10)
+    # confidence intervals of all fixed effects overlap with the random effects, so they are not significantly different from the random effects.
+
+# bivalves are the main food source, so taking lugworms out of the equation
+m11 <- glmmTMB::glmmTMB(number_fledged ~ cockles_kg + muss_per_ha + (1|individual_id) + (1|year), data = df1)
+summary(m11) # both are not significant
+confint(m11)
+
+# if repeataibility is high, the more consistent an individual is in fledging offspring. th elower the more variable.
+
+```
+
+# calculate repeatability
+```{r}
+# Extract variance components
+var_components <- as.data.frame(glmmTMB::VarCorr(m12)$cond)
+print(var_components)
+names(var_components)
+
+# Random effect variance
+var_year <- as.numeric(glmmTMB::VarCorr(m12)$cond$year[1,1])
+
+# Random effect variance
+var_individual <- as.numeric(glmmTMB::VarCorr(m12)$cond$individual_id[1, 1])
+
+# Residual variance
+var_residual <- sigma(m12)^2
+
+# Calculate repeatability
+R_m12 <- var_individual / (var_individual + var_year + var_residual)
+R_m12
+```
+
+# look at within and between subject effects
+```{r}
+ # Center annual density per individual
+df_effect <- df1 |>
+  dplyr::group_by(individual_id) |>
+  dplyr::mutate(
+    avg_muss_per_ha = mean(muss_per_ha, na.rm = TRUE),
+    muss_per_ha_cen = muss_per_ha - avg_muss_per_ha
+  ) |>
+  dplyr::ungroup()
+
+
+# Model with annual_density_cen (within-individual effect) and avgAnDens (between-individual effect)
+
+m12 <- glmmTMB::glmmTMB(
+  number_fledged ~ muss_per_ha_cen + avg_muss_per_ha +
+    (1 | individual_id) + (1 | year),
+  family = gaussian(link = "identity"),
+  data = df_effect
+)
+
+summary(m12)
+confint(m12)
+
+# visualize it
+library(viridis)
+
+graph_m12 <- ggplot(df_effect, aes(x = avg_muss_per_ha, y = number_fledged)) +
+  geom_line(
+    aes(group = individual_id, color = factor(individual_id)),
+    alpha = 0.7, linewidth = 0.8
+  ) +
+  geom_point(
+    aes(color = factor(individual_id)),
+    alpha = 0.8, size = 1
+  ) +
+  geom_smooth(
+    method = "lm", se = FALSE,
+    color = "black", linewidth = 0.7
+  ) +
+  scale_color_viridis_d(option = "turbo") +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+graph_m12
+
+```
+
