@@ -76,15 +76,11 @@ df1 <- dim_individuals %>%
   )
 ```
 
-# check distribution
+# check distribution and structure of the data
 ```{r}
 hist(df1$laydate)
 # looks normally distrubuted
-```
 
-# make the different models
-
-```{r}
 # Check for NA values in df1
 na_summary <- sapply(df1, function(x) sum(is.na(x)))
 print(na_summary)
@@ -94,11 +90,19 @@ unique(df1)
 str(df1)
 
 # no NA's
+```
+
+# make the different models
+
+```{r}
 
 # make a model with number of fledged as a response veriable and individual as random effect
 m1 <- glmmTMB::glmmTMB(laydate ~ (1|individual_id), data = df1)
 summary(m1)
 confint(m1)
+
+# check residual distribution
+hist(residuals(m1))
 
 # now a model with year as a random effect as well
 m2 <- glmmTMB::glmmTMB(laydate ~ (1|individual_id) + (1|year), data = df1)
@@ -183,7 +187,7 @@ var_year <- as.numeric(glmmTMB::VarCorr(m2)$cond$year[1,1])
 var_residual <- sigma(m2)^2
 
 # Calculate repeatability
-R_m2 <- var_individual / (var_individual + + var_year + var_residual)
+R_m2 <- var_individual / (var_individual + var_year + var_residual)
 R_m2
     # R = 0.3409982
 
@@ -395,62 +399,13 @@ In this graph both the population effect is shown (which can be considered as th
 
 ```{r}
 
-library(dplyr)
-library(data.table)
-library(ggplot2)
-library(ggeffects)
-
-# Step 1: Calculate average lugworms and laydate per year
-data_wb <- df_standardized |>
-  dplyr::group_by(year) |>
-  dplyr::summarize(
-    avg_lugworms = mean(lugworms, na.rm = TRUE),
-    avg_laydate = mean(laydate, na.rm = TRUE),
-    laydate_sd = sd(laydate, na.rm = TRUE),
-    n_obs = sum(!is.na(laydate)),
-    laydate_se = laydate_sd / sqrt(n_obs),
-    .groups = "drop"
-  )
-
-# Step 2: Calculate predicted values for the within and between individual effects
-pred_between <- as.data.table(ggpredict(m10, terms = "avg_lugworms"))
-setnames(pred_between, "x", "lugworms_between")
-
-pred_within <- as.data.table(ggpredict(m10, terms = "lugworms_cen"))
-setnames(pred_within, "x", "lugworms_within")
-
-# Step 3: Scale the within individual effect
-dens_midrange = mean(c(min(data_wb$avg_lugworms), max(data_wb$avg_lugworms)))
-pred_within$dens_within_scaled <- pred_within$predicted + dens_midrange
-
-# Step 4: Create the plot
-FigureCentring <- ggplot() +
-  ### The raw data
-  geom_point(data = data_wb, aes(x = avg_lugworms, y = avg_laydate), alpha = 0.5, colour = "dodgerblue4", size = 5) +
-  ### Prediction of between-individual effect
-  geom_ribbon(data = pred_between, aes(x = lugworms_between, ymin = conf.low, ymax = conf.high), alpha = 0.2) +
-  geom_line(data = pred_between, aes(x = lugworms_between, y = predicted), lwd = 0.9, colour = "dodgerblue4", linetype = 5) +
-  ### Prediction of within-individual effect
-  geom_ribbon(data = pred_within, aes(x = dens_within_scaled, ymin = conf.low, ymax = conf.high), alpha = 0.2) +
-  geom_line(data = pred_within, aes(x = dens_within_scaled, y = predicted), lwd = 1.4, colour = "dodgerblue3") +
-  ### Other stuff
-  theme_minimal() +
-  ylab('Avg annual laydate') +
-  xlab('Annual lugworm density (#/1/16m2)') +
-  theme(legend.position = "none")
-
-print(FigureCentring)
-
-
-# lets try again frome ecogpt
-
 library(data.table)
 library(glmmTMB)
 library(ggeffects)
 library(ggsci)
 library(dplyr)
 
-# ---- Model (as you specified) ---------------------------------------------
+# model used includes lugworms as fixed effect, individual and year as random effects
 m10 <- glmmTMB::glmmTMB(
   laydate ~ lugworms_cen + avg_lugworms +
     (1 | individual_id) + (1 | year),
@@ -458,7 +413,7 @@ m10 <- glmmTMB::glmmTMB(
   data = df_effect
 )
 
-# ---- Per-year means: fixed effect (lugworms) and trait (laydate) -----------
+# Calculate per year the lugworms (fixed effect) and laydate (trait)
 data_wb <- df_standardized |>
   dplyr::group_by(year) |>
   dplyr::filter(lugworms >= 0.001) |>
@@ -471,14 +426,14 @@ data_wb <- df_standardized |>
     .groups = "drop"
   )
 
-# ---- Predictions for within and between effects ----------------------------
+## Calculate the predicted values for the within and between individual effects
 pred_between <- as.data.table(ggpredict(m10, terms = "avg_lugworms"))
 setnames(pred_between, "x", "lug_between")
 
 pred_within <- as.data.table(ggpredict(m10, terms = "lugworms_cen"))
 setnames(pred_within, "x", "lug_within")
 
-# ---- Shift the within effect onto the absolute lugworm scale ---------------
+## Scaling the within individual effect to the same density effects as the absolute density effect, by adding the midrange density
 lug_midrange <- mean(c(min(data_wb$avglug_year), max(data_wb$avglug_year)))
 pred_within$lug_within2 <- pred_within$lug_within + lug_midrange
 
@@ -498,7 +453,7 @@ theme_mix <- theme(
   legend.background = element_rect(fill = "transparent")
 )
 
-# ---- Plot ------------------------------------------------------------------
+# Plot
 FigureCentring <- ggplot() +
   ### Raw data: per-year means
   geom_point(data = data_wb,
@@ -518,10 +473,10 @@ FigureCentring <- ggplot() +
   geom_line(data = pred_within,
             aes(x = lug_within2, y = predicted),
             lwd = linewidth_within, colour = "dodgerblue3") +
-  ### Axes — set these from your data, see note below
-  scale_x_continuous(limits = c(0, max(data_wb$avglug_year) * 1.2)) +
-  scale_y_continuous(limits = c(min(data_wb$avglaydate_year) - 5,
-                                max(data_wb$avglaydate_year) + 5)) +
+  ### Axes
+ # scale_x_continuous(limits = c(0, max(data_wb$avglug_year) * 1.2)) +
+  #scale_y_continuous(limits = c(min(data_wb$avglaydate_year) - 5,
+  #                              max(data_wb$avglaydate_year) + 5)) +
   theme_mix +
   ylab("Avg annual lay date") +
   xlab("Lugworm abundance (ind./sample)") +
