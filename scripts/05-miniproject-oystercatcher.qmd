@@ -153,24 +153,48 @@ var_residual <- sigma(m12)^2
 # Calculate repeatability
 R_m12 <- var_individual / (var_individual + var_year + var_residual)
 R_m12
+
+# repeatability of mussels as fixed effect is 0.04386323
+
+## do the same for cockles
+
+var_components <- as.data.frame(glmmTMB::VarCorr(m13)$cond)
+print(var_components)
+names(var_components)
+
+# Random effect variance
+var_year <- as.numeric(glmmTMB::VarCorr(m13)$cond$year[1,1])
+
+# Random effect variance
+var_individual <- as.numeric(glmmTMB::VarCorr(m13)$cond$individual_id[1, 1])
+
+# Residual variance
+var_residual <- sigma(m13)^2
+
+# Calculate repeatability
+R_m13 <- var_individual / (var_individual + var_year + var_residual)
+R_m13
+
+## repeatability of cockles as fixed effect is 0.04118714
 ```
 
 # look at within and between subject effects
+Simple visualization, it does not really give a good account of the model. It just shows the individual data
+
 ```{r}
- # Center annual density per individual
+ # Center mussels per hectare per individual
 df_effect <- df1 |>
   dplyr::group_by(individual_id) |>
   dplyr::mutate(
-    avg_muss_per_ha = mean(muss_per_ha, na.rm = TRUE),
+    avg_muss_per_ha = mean(muss_per_ha_z, na.rm = TRUE),
     muss_per_ha_cen = muss_per_ha - avg_muss_per_ha
   ) |>
   dplyr::ungroup()
 
-
-# Model with annual_density_cen (within-individual effect) and avgAnDens (between-individual effect)
+# Model with muss_per_ha_cen (within-individual effect) and avg_muss_per_ha (between-individual effect)
 
 m12 <- glmmTMB::glmmTMB(
-  number_fledged ~ muss_per_ha_cen + avg_muss_per_ha +
+  laydate ~ muss_per_ha_cen + avg_muss_per_ha +
     (1 | individual_id) + (1 | year),
   family = gaussian(link = "identity"),
   data = df_effect
@@ -200,6 +224,54 @@ graph_m12 <- ggplot(df_effect, aes(x = avg_muss_per_ha, y = number_fledged)) +
   theme(legend.position = "none")
 
 graph_m12
+
+## do the same for cockles
+
+# Center cockles_kg per individual
+df_effect <- df1 |>
+  dplyr::group_by(individual_id) |>
+  dplyr::mutate(
+    avg_cockles_kg = mean(cockles_kg, na.rm = TRUE),
+    cockles_kg_cen = cockles_kg - avg_cockles_kg
+  ) |>
+  dplyr::ungroup()
+
+
+
+# Model with cockles_kg_cen (within-individual effect) and avg_cockles_kg (between-individual effect)
+
+m13 <- glmmTMB::glmmTMB(
+  number_fledged ~ cockles_kg_cen + avg_cockles_kg +
+    (1 | individual_id) + (1 | year),
+  family = gaussian(link = "identity"),
+  data = df_effect
+)
+
+summary(m13)
+confint(m13)
+
+# visualize it
+library(viridis)
+
+graph_m13 <- ggplot(df_effect, aes(x = avg_cockles_kg, y = number_fledged)) +
+  geom_line(
+    aes(group = individual_id, color = factor(individual_id)),
+    alpha = 0.7, linewidth = 0.8
+  ) +
+  geom_point(
+    aes(color = factor(individual_id)),
+    alpha = 0.8, size = 1
+  ) +
+  geom_smooth(
+    method = "lm", se = FALSE,
+    color = "black", linewidth = 0.7
+  ) +
+  scale_color_viridis_d(option = "turbo") +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+graph_m13
+
 
 ```
 

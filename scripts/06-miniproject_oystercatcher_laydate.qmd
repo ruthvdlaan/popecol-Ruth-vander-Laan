@@ -1,0 +1,533 @@
+# read data from Google sheets database
+First read the setup file for functions as reading your google sheet database. 
+```{r}
+# include the setup file
+source(here::here("scripts","01-setup.R"))
+```
+
+# authenticate & read the Google sheets database
+
+```{r}
+gsheets_auth()
+
+
+data<-read_gsdb("https://docs.google.com/spreadsheets/d/1pRZCGYGR4nJBNFDYYusEYncA1U-rMK64QtYu8bkMEfg/")
+
+# This is needed for comments
+
+str(data)
+data$fact_waddensea_food
+data$fact_reproduction
+data$dim_individuals
+```
+
+
+# test correlation of food availability to see whether we can use them at the same time in the model
+
+```{r}
+# Remove rows with NA in either column
+data <- data$fact_waddensea_food |>
+    filter(year >= 2002, year <= 2021)
+
+# Run regression on cleaned data
+m01 <- lm(cockles_kg ~ muss_per_ha, data = data)
+summary(m01)
+# not significant
+
+m02 <- lm(cockles_kg ~ lugworms, data = data)
+summary(m02)
+# not significant
+
+m03 <- lm(lugworms ~ muss_per_ha, data = data)
+summary(m03)
+# not significant
+# none of these are related to each other so i can use them together in the model
+```
+
+# select the data needed for the exercise
+
+```{r}
+data$fact_waddensea_food
+data$fact_reproduction
+data$dim_individuals
+
+library(dplyr)
+
+# Extract dataframes from the data list
+dim_individuals <- data$dim_individuals
+fact_reproduction <- data$fact_reproduction
+fact_waddensea_food <- data$fact_waddensea_food
+
+# Create a new dataframe
+df1 <- dim_individuals %>%
+  filter(sex == 1) %>%  # Filter for sex = 1
+  left_join(fact_reproduction, by = "individual_id") %>%  # Join with fact_reproduction
+  left_join(fact_waddensea_food, by = "year") %>%  # Join with fact_waddensea_food using year
+  filter(year >= 2002, year <= 2021) %>%  # Filter for years between 2002 and 2021 
+  filter(!is.na(laydate)) %>%  # Remove rows with NA in laydate
+  select(
+    year,  # Include year from fact_reproduction
+    individual_id,  # Include individual_id
+    laydate,  # Include laydate
+    number_fledged,  # Include number_fledged
+    cockles_kg,  # Include cockles_kg from fact_waddensea_food
+    lugworms,  # Include lugworms from fact_waddensea_food
+    muss_per_ha  # Include muss_per_ha from fact_waddensea_food
+  )
+```
+
+# check distribution
+```{r}
+hist(df1$laydate)
+# looks normally distrubuted
+```
+
+# make the different models
+
+```{r}
+# Check for NA values in df1
+na_summary <- sapply(df1, function(x) sum(is.na(x)))
+print(na_summary)
+# no NA's
+summary(df1)
+unique(df1)
+str(df1)
+
+# no NA's
+
+# make a model with number of fledged as a response veriable and individual as random effect
+m1 <- glmmTMB::glmmTMB(laydate ~ (1|individual_id), data = df1)
+summary(m1)
+confint(m1)
+
+# now a model with year as a random effect as well
+m2 <- glmmTMB::glmmTMB(laydate ~ (1|individual_id) + (1|year), data = df1)
+summary(m2)
+confint(m2)
+
+m3 <- glmmTMB::glmmTMB(laydate ~ cockles_kg + (1|individual_id) + (1|year), data = df1)
+summary(m3) # cockles_kg is not significant
+confint(m3) 
+
+m4 <- glmmTMB::glmmTMB(laydate ~ lugworms + (1|individual_id) + (1|year), data = df1)
+summary(m4) # lugworms is significant
+confint(m4)
+
+m5 <- glmmTMB::glmmTMB(laydate ~ muss_per_ha + (1|individual_id) + (1|year), data = df1)
+summary(m5) # muss_per_ha is significant
+confint(m5)
+    # this model is giving me the problem of NaN's in the confidence intervals. I think this is because the model is not converging properly. I will use Z values to the SD values against the average
+
+## add new column to new dataframe with standardized values
+
+# Calculate overall mean and standard deviation
+overall_mean <- mean(df1$muss_per_ha, na.rm = TRUE)
+overall_sd <- sd(df1$muss_per_ha, na.rm = TRUE)
+
+# Standardize mussels_per_ha using overall mean and standard deviation
+df_standardized <- df1 %>%
+  mutate(
+    muss_per_ha_z = (muss_per_ha - overall_mean) / overall_sd  # Standardize
+  )
+
+# View the new dataframe with standardized values
+head(df_standardized)
+
+m52 <- glmmTMB::glmmTMB(laydate ~ muss_per_ha_z + (1|individual_id) + (1|year), data = df_standardized)
+summary(m52) 
+confint(m52)
+
+m6 <- glmmTMB::glmmTMB(laydate ~ cockles_kg + lugworms + muss_per_ha + (1|individual_id) + (1|year), data = df1)
+summary(m6) # no fixed effect is significant
+confint(m6)
+
+# bivalves are the main food source, so taking lugworms out of the equation
+m7 <- glmmTMB::glmmTMB(laydate ~ cockles_kg + muss_per_ha + (1|individual_id) + (1|year), data = df1)
+summary(m7) # both are not significant
+confint(m7)
+
+# if repeataibility is high, the more consistent an individual is in arrival date. the lower the more variable.
+
+```
+
+# calculate repeatability
+```{r}
+### (laydate ~ (1|individual_id), data = df1)
+var_components <- as.data.frame(glmmTMB::VarCorr(m1)$cond)
+print(var_components)
+names(var_components)
+
+# Random effect variance
+var_individual <- as.numeric(glmmTMB::VarCorr(m1)$cond$individual_id[1, 1])
+
+# Residual variance
+var_residual <- sigma(m1)^2
+
+# Calculate repeatability
+R_m1 <- var_individual / (var_individual + var_residual)
+R_m1
+    # R = 0.3323879
+
+### (laydate ~ (1|individual_id) + (1|year), data = df1)
+var_components <- as.data.frame(glmmTMB::VarCorr(m2)$cond)
+print(var_components)
+names(var_components)
+
+# Random effect variance
+var_individual <- as.numeric(glmmTMB::VarCorr(m2)$cond$individual_id[1, 1])
+
+# Random effect variance
+var_year <- as.numeric(glmmTMB::VarCorr(m2)$cond$year[1,1])
+
+# Residual variance
+var_residual <- sigma(m2)^2
+
+# Calculate repeatability
+R_m2 <- var_individual / (var_individual + + var_year + var_residual)
+R_m2
+    # R = 0.3409982
+
+### (laydate ~  cockles_kg + (1|individual_id) + (1|year), data = df1)
+var_components <- as.data.frame(glmmTMB::VarCorr(m3)$cond)
+print(var_components)
+names(var_components)
+
+# Random effect variance
+var_individual <- as.numeric(glmmTMB::VarCorr(m3)$cond$individual_id[1, 1])
+
+# Random effect variance
+var_year <- as.numeric(glmmTMB::VarCorr(m3)$cond$year[1,1])
+
+# Residual variance
+var_residual <- sigma(m3)^2
+
+# Calculate repeatability
+R_m3 <- var_individual / (var_individual + var_year + var_residual)
+R_m3
+    # R = 0.3435874
+
+### (laydate ~  lugworms + (1|individual_id) + (1|year), data = df1)
+var_components <- as.data.frame(glmmTMB::VarCorr(m4)$cond)
+print(var_components)
+names(var_components)
+
+# Random effect variance
+var_individual <- as.numeric(glmmTMB::VarCorr(m4)$cond$individual_id[1, 1])
+
+# Random effect variance
+var_year <- as.numeric(glmmTMB::VarCorr(m4)$cond$year[1,1])
+
+# Residual variance
+var_residual <- sigma(m4)^2
+
+# Calculate repeatability
+R_m4 <- var_individual / (var_individual + var_year + var_residual)
+R_m4
+    # R = 0.3445393
+
+### (laydate ~  muss_per_ha_z + (1|individual_id) + (1|year), data = df1)
+var_components <- as.data.frame(glmmTMB::VarCorr(m52)$cond)
+print(var_components)
+names(var_components)
+
+# Random effect variance
+var_individual <- as.numeric(glmmTMB::VarCorr(m52)$cond$individual_id[1, 1])
+
+# Random effect variance
+var_year <- as.numeric(glmmTMB::VarCorr(m52)$cond$year[1,1])
+
+# Residual variance
+var_residual <- sigma(m52)^2
+
+# Calculate repeatability
+R_m52 <- var_individual / (var_individual + var_year + var_residual)
+R_m52
+    # R = 0.3405876
+
+# highest repeatability is for the model with lugworms as a fixed effect, but the difference is very small. all repeatabilities are around 0.34, which is a moderate repeatability. This means that there is some consistency in laydate within individuals, but also a fair amount of variation between individuals and years. The factors included in the different models don't explain the variance very well.
+
+# Let's look at within and between subject effects.
+
+```
+
+# look at within subject effects
+This one is simpel, it does not really give a good account of the model. It just shows the individual data
+
+```{r}
+ # Center mussels per hectare per individual
+df_effect <- df_standardized |>
+  dplyr::group_by(individual_id) |>
+  dplyr::mutate(
+    avg_muss_per_ha = mean(muss_per_ha_z, na.rm = TRUE),
+    muss_per_ha_cen = muss_per_ha_z - avg_muss_per_ha
+  ) |>
+  dplyr::ungroup()
+
+# Model with muss_per_ha_cen (within-individual effect) 
+
+m8 <- glmmTMB::glmmTMB(
+  laydate ~ muss_per_ha_cen + avg_muss_per_ha +
+    (1 | individual_id) + (1 | year),
+  family = gaussian(link = "identity"),
+  data = df_effect
+)
+
+summary(m8)
+confint(m8)
+
+# visualize it
+library(viridis)
+
+graph_m8 <- ggplot(df_effect, aes(x = muss_per_ha_cen, y = laydate)) +
+  geom_line(
+    aes(group = individual_id, color = factor(individual_id)),
+    alpha = 0.7, linewidth = 0.8
+  ) +
+  geom_point(
+    aes(color = factor(individual_id)),
+    alpha = 0.8, size = 1
+  ) +
+  geom_smooth(
+    method = "lm", se = FALSE,
+    color = "black", linewidth = 0.7
+  ) +
+  scale_color_viridis_d(option = "turbo") +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+graph_m8
+
+## do the same for cockles
+
+# Center cockles_kg per individual
+df_effect <- df1 |>
+  dplyr::group_by(individual_id) |>
+  dplyr::mutate(
+    avg_cockles_kg = mean(cockles_kg, na.rm = TRUE),
+    cockles_kg_cen = cockles_kg - avg_cockles_kg
+  ) |>
+  dplyr::ungroup()
+
+# Model with cockles_kg_cen (within-individual effect) 
+
+m9 <- glmmTMB::glmmTMB(
+  laydate ~ cockles_kg_cen + avg_cockles_kg +
+    (1 | individual_id) + (1 | year),
+  family = gaussian(link = "identity"),
+  data = df_effect
+)
+
+summary(m9)
+confint(m9)
+
+# visualize it
+library(viridis)
+
+graph_m9 <- ggplot(df_effect, aes(x = cockles_kg_cen, y = laydate)) +
+  geom_line(
+    aes(group = individual_id, color = factor(individual_id)),
+    alpha = 0.7, linewidth = 0.8
+  ) +
+  geom_point(
+    aes(color = factor(individual_id)),
+    alpha = 0.8, size = 1
+  ) +
+  geom_smooth(
+    method = "lm", se = FALSE,
+    color = "black", linewidth = 0.7
+  ) +
+  scale_color_viridis_d(option = "turbo") +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+graph_m9
+
+# and lugworms
+# Center lugworms per individual
+df_effect <- df1 |>
+  dplyr::group_by(individual_id) |>
+  dplyr::mutate(
+    avg_lugworms = mean(lugworms, na.rm = TRUE),
+    lugworms_cen = lugworms - avg_lugworms
+  ) |>
+  dplyr::ungroup()
+
+# Model with lugworms_cen (within-individual effect)
+m10 <- glmmTMB::glmmTMB(
+  laydate ~ lugworms_cen + avg_lugworms +
+    (1 | individual_id) + (1 | year),
+  family = gaussian(link = "identity"),
+  data = df_effect
+)
+
+summary(m10)
+confint(m10)
+
+# visualize it
+library(viridis)
+
+graph_m10 <- ggplot(df_effect, aes(x = lugworms_cen, y = laydate)) +
+  geom_line(
+    aes(group = individual_id, color = factor(individual_id)),
+    alpha = 0.7, linewidth = 0.8
+  ) +
+  geom_point(
+    aes(color = factor(individual_id)),
+    alpha = 0.8, size = 1
+  ) +
+  geom_smooth(
+    method = "lm", se = FALSE,
+    color = "black", linewidth = 0.7
+  ) +
+  scale_color_viridis_d(option = "turbo") +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+graph_m10
+
+# it looks like there is a big variation within the individual and food availability does not have a big effect on laydate.
+
+```
+
+# visualising the within and between individual effect, by using the predictions of the model (m7)
+In this graph both the population effect is shown (which can be considered as the between individual effect), and also the within individual effect as a separate line.
+
+
+```{r}
+
+library(dplyr)
+library(data.table)
+library(ggplot2)
+library(ggeffects)
+
+# Step 1: Calculate average lugworms and laydate per year
+data_wb <- df_standardized |>
+  dplyr::group_by(year) |>
+  dplyr::summarize(
+    avg_lugworms = mean(lugworms, na.rm = TRUE),
+    avg_laydate = mean(laydate, na.rm = TRUE),
+    laydate_sd = sd(laydate, na.rm = TRUE),
+    n_obs = sum(!is.na(laydate)),
+    laydate_se = laydate_sd / sqrt(n_obs),
+    .groups = "drop"
+  )
+
+# Step 2: Calculate predicted values for the within and between individual effects
+pred_between <- as.data.table(ggpredict(m10, terms = "avg_lugworms"))
+setnames(pred_between, "x", "lugworms_between")
+
+pred_within <- as.data.table(ggpredict(m10, terms = "lugworms_cen"))
+setnames(pred_within, "x", "lugworms_within")
+
+# Step 3: Scale the within individual effect
+dens_midrange = mean(c(min(data_wb$avg_lugworms), max(data_wb$avg_lugworms)))
+pred_within$dens_within_scaled <- pred_within$predicted + dens_midrange
+
+# Step 4: Create the plot
+FigureCentring <- ggplot() +
+  ### The raw data
+  geom_point(data = data_wb, aes(x = avg_lugworms, y = avg_laydate), alpha = 0.5, colour = "dodgerblue4", size = 5) +
+  ### Prediction of between-individual effect
+  geom_ribbon(data = pred_between, aes(x = lugworms_between, ymin = conf.low, ymax = conf.high), alpha = 0.2) +
+  geom_line(data = pred_between, aes(x = lugworms_between, y = predicted), lwd = 0.9, colour = "dodgerblue4", linetype = 5) +
+  ### Prediction of within-individual effect
+  geom_ribbon(data = pred_within, aes(x = dens_within_scaled, ymin = conf.low, ymax = conf.high), alpha = 0.2) +
+  geom_line(data = pred_within, aes(x = dens_within_scaled, y = predicted), lwd = 1.4, colour = "dodgerblue3") +
+  ### Other stuff
+  theme_minimal() +
+  ylab('Avg annual laydate') +
+  xlab('Annual lugworm density (#/1/16m2)') +
+  theme(legend.position = "none")
+
+print(FigureCentring)
+
+
+# lets try again frome ecogpt
+
+library(data.table)
+library(glmmTMB)
+library(ggeffects)
+library(ggsci)
+library(dplyr)
+
+# ---- Model (as you specified) ---------------------------------------------
+m10 <- glmmTMB::glmmTMB(
+  laydate ~ lugworms_cen + avg_lugworms +
+    (1 | individual_id) + (1 | year),
+  family = gaussian(link = "identity"),
+  data = df_effect
+)
+
+# ---- Per-year means: fixed effect (lugworms) and trait (laydate) -----------
+data_wb <- df_standardized |>
+  dplyr::group_by(year) |>
+  dplyr::filter(lugworms >= 0.001) |>
+  dplyr::summarize(
+    avglug_year   = mean(lugworms, na.rm = TRUE),
+    avglaydate_year = mean(laydate, na.rm = TRUE),
+    laydate_sd    = sd(laydate, na.rm = TRUE),
+    n_obs         = sum(!is.na(laydate)),
+    laydate_se    = laydate_sd / sqrt(n_obs),
+    .groups = "drop"
+  )
+
+# ---- Predictions for within and between effects ----------------------------
+pred_between <- as.data.table(ggpredict(m10, terms = "avg_lugworms"))
+setnames(pred_between, "x", "lug_between")
+
+pred_within <- as.data.table(ggpredict(m10, terms = "lugworms_cen"))
+setnames(pred_within, "x", "lug_within")
+
+# ---- Shift the within effect onto the absolute lugworm scale ---------------
+lug_midrange <- mean(c(min(data_wb$avglug_year), max(data_wb$avglug_year)))
+pred_within$lug_within2 <- pred_within$lug_within + lug_midrange
+
+linewidth_between <- 0.9
+linewidth_within  <- 1.4
+
+theme_mix <- theme(
+  axis.line = element_line(colour = "black"),
+  panel.grid.major = element_blank(), panel.grid.minor = element_blank(),
+  panel.background = element_rect(colour = "transparent", fill = NA),
+  panel.border = element_rect(fill = NA, colour = "black"),
+  legend.key = element_rect(fill = NA, colour = NA),
+  axis.text = element_text(size = 13),
+  legend.title = element_text(size = 20), legend.text = element_text(size = 20),
+  legend.justification = c(1, 0), legend.position = "none",
+  axis.title = element_text(size = 14),
+  legend.background = element_rect(fill = "transparent")
+)
+
+# ---- Plot ------------------------------------------------------------------
+FigureCentring <- ggplot() +
+  ### Raw data: per-year means
+  geom_point(data = data_wb,
+             aes(x = avglug_year, y = avglaydate_year),
+             alpha = 0.5, colour = "dodgerblue4", size = 5) +
+  ### Between-individual effect
+  geom_ribbon(data = pred_between,
+              aes(x = lug_between, ymin = conf.low, ymax = conf.high),
+              alpha = 0.2) +
+  geom_line(data = pred_between,
+            aes(x = lug_between, y = predicted),
+            lwd = linewidth_between, colour = "dodgerblue4", linetype = 5) +
+  ### Within-individual effect (shifted)
+  geom_ribbon(data = pred_within,
+              aes(x = lug_within2, ymin = conf.low, ymax = conf.high),
+              alpha = 0.2) +
+  geom_line(data = pred_within,
+            aes(x = lug_within2, y = predicted),
+            lwd = linewidth_within, colour = "dodgerblue3") +
+  ### Axes — set these from your data, see note below
+  scale_x_continuous(limits = c(0, max(data_wb$avglug_year) * 1.2)) +
+  scale_y_continuous(limits = c(min(data_wb$avglaydate_year) - 5,
+                                max(data_wb$avglaydate_year) + 5)) +
+  theme_mix +
+  ylab("Avg annual lay date") +
+  xlab("Lugworm abundance (ind./sample)") +
+  scale_linetype_manual(values = c(2, 1), guide = NULL) +
+  theme(legend.position = "none")
+
+print(FigureCentring)
+
+```
