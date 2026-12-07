@@ -13,8 +13,6 @@ gsheets_auth()
 
 data<-read_gsdb("https://docs.google.com/spreadsheets/d/1pRZCGYGR4nJBNFDYYusEYncA1U-rMK64QtYu8bkMEfg/")
 
-# This is needed for comments
-
 str(data)
 data$fact_waddensea_food
 data$fact_reproduction
@@ -26,19 +24,19 @@ data$dim_individuals
 
 ```{r}
 # Remove rows with NA in either column
-data <- data$fact_waddensea_food |>
+data_lm <- data$fact_waddensea_food |>
     filter(year >= 2002, year <= 2021)
 
 # Run regression on cleaned data
-m01 <- lm(cockles_kg ~ muss_per_ha, data = data)
+m01 <- lm(cockles_kg ~ muss_per_ha, data = data_lm)
 summary(m01)
 # not significant
 
-m02 <- lm(cockles_kg ~ lugworms, data = data)
+m02 <- lm(cockles_kg ~ lugworms, data = data_lm)
 summary(m02)
 # not significant
 
-m03 <- lm(lugworms ~ muss_per_ha, data = data)
+m03 <- lm(lugworms ~ muss_per_ha, data = data_lm)
 summary(m03)
 # not significant
 # none of these are related to each other so i can use them together in the model
@@ -152,10 +150,24 @@ confint(m7)
 
 # if repeataibility is high, the more consistent an individual is in arrival date. the lower the more variable.
 
+# check which model is the best by comparing AIC values
+AIC(m1,m2,m3,m4,m52)
+    # model m4 with lugworms has the lowest AIC, therefore I will use this model to look at within and between individual effects.
+
 ```
 
 # calculate repeatability
 ```{r}
+
+install.packages("performance")
+library(performance)
+
+icc(m1, by_group =TRUE)
+icc(m2, by_group =TRUE)
+icc(m3, by_group =TRUE)
+icc(m4, by_group =TRUE)
+icc(m52, by_group =TRUE)
+
 ### (laydate ~ (1|individual_id), data = df1)
 var_components <- as.data.frame(glmmTMB::VarCorr(m1)$cond)
 print(var_components)
@@ -484,5 +496,8 @@ FigureCentring <- ggplot() +
   theme(legend.position = "none")
 
 print(FigureCentring)
+
+ggsave(filename = here::here("figures", "figurecentring.png"),
+  width = 1920, height = 1200, units = "px")
 
 ```
