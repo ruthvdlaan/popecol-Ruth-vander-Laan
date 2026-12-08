@@ -1,3 +1,19 @@
+
+
+
+
+
+
+### if you look at this code, i used it first to look at fledglings. when that didnt work i abandoned it and used laydate instead. but i kept the code here for reference.
+
+
+
+
+
+
+
+
+
 # read data from Google sheets database
 First read the setup file for functions as reading your google sheet database. 
 ```{r}
@@ -11,7 +27,7 @@ source(here::here("scripts","01-setup.R"))
 gsheets_auth()
 
 
-data<-read_gsdb("https://docs.google.com/spreadsheets/d/1pRZCGYGR4nJBNFDYYusEYncA1U-rMK64QtYu8bkMEfg/")
+data_f<-read_gsdb("https://docs.google.com/spreadsheets/d/1pRZCGYGR4nJBNFDYYusEYncA1U-rMK64QtYu8bkMEfg/")
 
 # This is needed for comments
 
@@ -275,3 +291,25 @@ graph_m13
 
 ```
 
+# plot fledgling succes over lugworm abundance
+
+```{r}
+plot_fledg_lugworms <- df1 |>
+  dplyr::group_by(year) |>
+  dplyr::summarize(
+    avg_lugworms = mean(lugworms, na.rm = TRUE),
+    avg_fledgling_success = mean(number_fledged, na.rm = TRUE)
+  ) |>
+  ggplot(aes(x = avg_lugworms, y = avg_fledgling_success)) +
+  geom_point() +
+  geom_smooth(method = "lm", se = FALSE, color = "blue") +
+  labs(
+    x = "Average Lugworm Abundance",
+    y = "Average Fledgling Success"
+  ) +
+  theme_minimal()
+
+plot_fledg_lugworms
+ggsave(filename = here::here("figures", "plot_fledg_lugworms.png"),
+  width = 1920, height = 1200, units = "px")
+```

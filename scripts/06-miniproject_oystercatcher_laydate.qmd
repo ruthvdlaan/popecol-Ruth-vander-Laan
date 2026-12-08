@@ -151,7 +151,7 @@ confint(m7)
 # if repeataibility is high, the more consistent an individual is in arrival date. the lower the more variable.
 
 # check which model is the best by comparing AIC values
-AIC(m1,m2,m3,m4,m52)
+stats::AIC(m1,m2,m3,m4,m52)
     # model m4 with lugworms has the lowest AIC, therefore I will use this model to look at within and between individual effects.
 
 ```
@@ -420,10 +420,16 @@ library(dplyr)
 # model used includes lugworms as fixed effect, individual and year as random effects
 m10 <- glmmTMB::glmmTMB(
   laydate ~ lugworms_cen + avg_lugworms +
-    (1 | individual_id) + (1 | year),
+    (1 | individual_id), #+ (1 | year),
   family = gaussian(link = "identity"),
   data = df_effect
 )
+
+# within individual effect = lugworms_cen, between individal effect = avg_lugworms
+summary(m10)
+confint(m10)
+    # lugworms_cen p=5.98e-05, avg_lugworms p=0.0934. only within individual effect is significant, between individual effect is not significant.
+    # CI
 
 # Calculate per year the lugworms (fixed effect) and laydate (trait)
 data_wb <- df_standardized |>
@@ -491,7 +497,7 @@ FigureCentring <- ggplot() +
   #                              max(data_wb$avglaydate_year) + 5)) +
   theme_mix +
   ylab("Avg annual lay date") +
-  xlab("Lugworm abundance (ind./sample)") +
+  xlab("Lugworm abundance (#/1/16 m2)") +
   scale_linetype_manual(values = c(2, 1), guide = NULL) +
   theme(legend.position = "none")
 
@@ -500,4 +506,80 @@ print(FigureCentring)
 ggsave(filename = here::here("figures", "figurecentring.png"),
   width = 1920, height = 1200, units = "px")
 
+```
+
+# amount of repeated observations per individual
+
+```{r}
+library(dplyr)
+
+# Repeats per female
+reps <- df1 |>
+  count(individual_id, name = "n_obs") |>
+  arrange(desc(n_obs))
+
+summary(reps$n_obs)          # min, median, mean, max
+table(reps$n_obs)            # how many females have 1, 2, 3... obs
+
+graph_reps <- reps |>
+  ggplot(aes(x = n_obs)) +
+  geom_histogram(binwidth = 1, fill = "#f9bc60", color = "black") +
+  theme_minimal() +
+  xlab("Number of observations") +
+  ylab("Count of females") +
+  theme(axis.text=element_text(size=13),
+        axis.title=element_text(size=14))
+
+    
+graph_reps
+ggsave(filename = here::here("figures", "graph_reps.png"),
+  width = 1920, height = 1200, units = "px")
+
+```
+
+# plot fledgling succes over lugworm abundance
+
+```{r}
+
+# load data again in new dataframe just to be sure
+gsheets_auth()
+
+data_f<-read_gsdb("https://docs.google.com/spreadsheets/d/1pRZCGYGR4nJBNFDYYusEYncA1U-rMK64QtYu8bkMEfg/")
+
+# Create a new dataframe
+data_f <- dim_individuals %>%
+  filter(sex == 1) %>%  # Filter for sex = 1
+  left_join(fact_reproduction, by = "individual_id") %>%  # Join with fact_reproduction
+  select(
+    year = fact_reproduction$year,  # Include year from fact_reproduction
+    individual_id = individual_id,  # Include individual_id
+    number_fledged = number_fledged  # Include number_fledged
+  ) %>%
+  # Add columns from fact_waddensea_food without joining
+  mutate(
+    cockles_kg = fact_waddensea_food$cockles_kg[match(individual_id, fact_waddensea_food$individual_id)],
+    lugworms = fact_waddensea_food$lugworms[match(individual_id, fact_waddensea_food$individual_id)],
+    muss_per_ha = fact_waddensea_food$muss_per_ha[match(individual_id, fact_waddensea_food$individual_id)]
+  )
+
+# make the plot
+
+plot_fledg_lugworms <- data_f |>
+  dplyr::group_by(year) |>
+  dplyr::summarize(
+    avg_lugworms = mean(lugworms, na.rm = TRUE),
+    avg_fledgling_success = mean(number_fledged, na.rm = TRUE)
+  ) |>
+  ggplot(aes(x = avg_lugworms, y = avg_fledgling_success)) +
+  geom_point() +
+  geom_smooth(method = "lm", se = FALSE, color = "blue") +
+  labs(
+    x = "Average Lugworm Abundance",
+    y = "Average Fledgling Success"
+  ) +
+  theme_minimal()
+
+plot_fledg_lugworms
+ggsave(filename = here::here("figures", "plot_fledg_lugworms.png"),
+  width = 1920, height = 1200, units = "px")
 ```

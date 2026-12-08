@@ -277,7 +277,7 @@ library(data.table)
 library(ggeffects)
 library(ggsci)
 
-# Calculate per year the average density and clutch size
+# Calculate per year the average density (fixed effect) and clutch size (trait)
 data_Y <- data_F |>
   dplyr::group_by(year) |>
   dplyr::filter(annual_density>=0.001) |>

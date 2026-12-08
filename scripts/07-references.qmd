@@ -1,0 +1,12 @@
+# references
+
+```{r}
+citation("ggplot2")
+citation("viridis")
+citation("ggeffects")
+citation("performance")
+
+version$version.string
+library(renv)
+renv::dependencies(06-miniproject_oystercatcher_laydate.qmd)
+```
